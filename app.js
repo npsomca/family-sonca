@@ -1,0 +1,347 @@
+// app.js
+let currentUser = null;
+let currentProfile = null;
+let allMemories = [];
+let activeCategory = 'all';
+let activeYear = 'all';
+let activeMemoryId = null;
+
+const CATEGORY_LABELS = {
+  all: 'Tất cả kỷ niệm',
+  trip: '✈️ Hành trình đi chơi',
+  dining: '🍜 Ăn uống & Cuối tuần',
+  kids_milestone: '🌱 Lớn lên cùng con',
+  letter: '💌 Hộp thư thời gian',
+  other: '📌 Khác'
+};
+
+// Elements
+const authScreen = document.getElementById('auth-screen');
+const appScreen = document.getElementById('app-screen');
+const loginForm = document.getElementById('login-form');
+const authError = document.getElementById('auth-error');
+const userGreeting = document.getElementById('user-greeting');
+const memoriesContainer = document.getElementById('memories-container');
+const emptyState = document.getElementById('empty-state');
+const pageTitle = document.getElementById('page-title');
+const memoryCount = document.getElementById('memory-count');
+const yearFilter = document.getElementById('year-filter');
+const otdBanner = document.getElementById('on-this-day');
+
+const btnOpenCreate = document.getElementById('btn-open-create');
+const btnOpenCreateMobile = document.getElementById('btn-open-create-mobile');
+const btnLogout = document.getElementById('btn-logout');
+
+const detailModal = document.getElementById('detail-modal');
+const createModal = document.getElementById('create-modal');
+
+// Khởi chạy kiểm tra phiên đăng nhập
+async function init() {
+  const { data: { session } } = await supabaseClient.auth.getSession();
+  if (session) {
+    await enterApp(session.user);
+  } else {
+    showAuth();
+  }
+
+  supabaseClient.auth.onAuthStateChange(async (_event, session) => {
+    if (session) {
+      await enterApp(session.user);
+    } else {
+      showAuth();
+    }
+  });
+}
+
+function showAuth() {
+  authScreen.classList.remove('hidden');
+  appScreen.classList.add('hidden');
+}
+
+async function enterApp(user) {
+  currentUser = user;
+  const { data: profile } = await supabaseClient
+    .from('fam_members')
+    .select('*')
+    .eq('id', user.id)
+    .single();
+
+  currentProfile = profile || { display_name: user.email, role: 'member' };
+  userGreeting.textContent = `${currentProfile.display_name} (${currentProfile.role === 'admin' ? 'Admin' : 'Thành viên'})`;
+
+  if (currentProfile.role === 'admin') {
+    btnOpenCreate.classList.remove('hidden');
+    btnOpenCreateMobile.classList.remove('hidden');
+  } else {
+    btnOpenCreate.classList.add('hidden');
+    btnOpenCreateMobile.classList.add('hidden');
+  }
+
+  authScreen.classList.add('hidden');
+  appScreen.classList.remove('hidden');
+  await loadMemories();
+}
+
+// Đăng nhập & Đăng xuất
+loginForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  authError.classList.add('hidden');
+  const email = document.getElementById('login-email').value.trim();
+  const password = document.getElementById('login-password').value;
+
+  const { error } = await supabaseClient.auth.signInWithPassword({ email, password });
+  if (error) {
+    authError.textContent = 'Email hoặc mật khẩu chưa đúng.';
+    authError.classList.remove('hidden');
+  }
+});
+
+btnLogout.addEventListener('click', async () => {
+  await supabaseClient.auth.signOut();
+});
+
+// Tải dữ liệu từ 4 bảng
+async function loadMemories() {
+  const { data, error } = await supabaseClient
+    .from('fam_memories')
+    .select(`
+      *,
+      fam_members(display_name),
+      fam_media(id, file_url, media_type, caption, sort_order),
+      fam_comments(count)
+    `)
+    .order('event_date', { ascending: false });
+
+  if (error) {
+    console.error('Lỗi tải kỷ niệm:', error);
+    return;
+  }
+
+  allMemories = data || [];
+  populateYearFilter();
+  renderOnThisDay();
+  renderMemories();
+}
+
+function populateYearFilter() {
+  const years = [...new Set(allMemories.map(m => m.event_date?.slice(0, 4)).filter(Boolean))];
+  yearFilter.innerHTML = '<option value="all">Tất cả các năm</option>' +
+    years.map(y => `<option value="${y}">Năm ${y}</option>`).join('');
+}
+
+function renderOnThisDay() {
+  const today = new Date();
+  const mmdd = `${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+  const matches = allMemories.filter(m =>
+    m.event_date && m.event_date.slice(5, 10) === mmdd && m.event_date.slice(0, 4) !== String(today.getFullYear())
+  );
+
+  if (matches.length > 0) {
+    otdBanner.innerHTML = `✨ <strong>Ngày này năm xưa:</strong> ${matches.map(m => `“${escapeHtml(m.title)}” (${m.event_date.slice(0, 4)})`).join(', ')}`;
+    otdBanner.classList.remove('hidden');
+  } else {
+    otdBanner.classList.add('hidden');
+  }
+}
+
+function renderMemories() {
+  const filtered = allMemories.filter(m => {
+    const matchCat = activeCategory === 'all' || m.category === activeCategory;
+    const matchYear = activeYear === 'all' || (m.event_date && m.event_date.startsWith(activeYear));
+    return matchCat && matchYear;
+  });
+
+  pageTitle.textContent = CATEGORY_LABELS[activeCategory] || 'Kỷ niệm';
+  memoryCount.textContent = `${filtered.length} kỷ niệm`;
+
+  if (filtered.length === 0) {
+    memoriesContainer.innerHTML = '';
+    emptyState.classList.remove('hidden');
+    return;
+  }
+
+  emptyState.classList.add('hidden');
+  memoriesContainer.innerHTML = filtered.map(m => {
+    const coverMedia = (m.fam_media || []).find(med => med.media_type === 'image');
+    const commentTotal = m.fam_comments?.[0]?.count || 0;
+    const isFutureLocked = m.is_locked && m.unlock_date && m.unlock_date > new Date().toISOString().slice(0, 10);
+
+    return `
+      <article class="memory-card" onclick="openMemoryDetail('${m.id}')">
+        ${coverMedia
+          ? `<img src="${escapeHtml(coverMedia.file_url)}" alt="" class="card-cover" loading="lazy" />`
+          : `<div class="card-cover">${getCategoryIcon(m.category)}</div>`}
+        <div class="card-body">
+          <div class="card-meta">
+            <span class="badge ${isFutureLocked ? 'badge-lock' : ''}">
+              ${isFutureLocked ? `🔒 Mở ngày ${formatDate(m.unlock_date)}` : (CATEGORY_LABELS[m.category] || 'Kỷ niệm')}
+            </span>
+            <span>${formatDate(m.event_date)}</span>
+          </div>
+          <h3 class="card-title">${escapeHtml(m.title)}</h3>
+          <p class="card-excerpt">${escapeHtml(m.content || '')}</p>
+          <div class="card-footer">
+            <span>${m.location ? '📍 ' + escapeHtml(m.location) : ''}</span>
+            <span>💬 ${commentTotal}</span>
+          </div>
+        </div>
+      </article>
+    `;
+  }).join('');
+}
+
+// Xem chi tiết & bình luận
+async function openMemoryDetail(memoryId) {
+  const m = allMemories.find(item => item.id === memoryId);
+  if (!m) return;
+  activeMemoryId = memoryId;
+
+  const mediaHtml = (m.fam_media || []).map(med => {
+    if (med.media_type === 'youtube_embed') {
+      return `<div class="detail-media"><iframe height="320" src="${escapeHtml(med.file_url)}" frameborder="0" allowfullscreen></iframe></div>`;
+    }
+    return `<div class="detail-media"><img src="${escapeHtml(med.file_url)}" alt="" /></div>`;
+  }).join('');
+
+  document.getElementById('detail-body').innerHTML = `
+    <span class="badge">${CATEGORY_LABELS[m.category] || 'Kỷ niệm'}</span>
+    <h2 style="margin-top: 8px;">${escapeHtml(m.title)}</h2>
+    <p class="muted">📅 ${formatDate(m.event_date)} ${m.location ? ' • 📍 ' + escapeHtml(m.location) : ''} • Bởi ${escapeHtml(m.fam_members?.display_name || 'Thành viên')}</p>
+    ${mediaHtml}
+    <div class="detail-content">${escapeHtml(m.content || '')}</div>
+  `;
+
+  detailModal.classList.remove('hidden');
+  await loadComments(memoryId);
+}
+
+async function loadComments(memoryId) {
+  const { data } = await supabaseClient
+    .from('fam_comments')
+    .select('*, fam_members(display_name)')
+    .eq('memory_id', memoryId)
+    .order('created_at', { ascending: true });
+
+  const comments = data || [];
+  document.getElementById('detail-comment-count').textContent = comments.length;
+  document.getElementById('comments-list').innerHTML = comments.length === 0
+    ? '<p class="muted">Chưa có bình luận nào. Hãy mở lời nhé!</p>'
+    : comments.map(c => `
+        <div class="comment-item">
+          <span class="comment-author">${escapeHtml(c.fam_members?.display_name || 'Thành viên')}</span>
+          <span class="comment-time">${new Date(c.created_at).toLocaleDateString('vi-VN')}</span>
+          <p style="margin-top: 4px;">${escapeHtml(c.content)}</p>
+        </div>
+      `).join('');
+}
+
+document.getElementById('comment-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const input = document.getElementById('comment-input');
+  const content = input.value.trim();
+  if (!content || !activeMemoryId) return;
+
+  const { error } = await supabaseClient.from('fam_comments').insert([{
+    memory_id: activeMemoryId,
+    member_id: currentUser.id,
+    content
+  }]);
+
+  if (!error) {
+    input.value = '';
+    await loadComments(activeMemoryId);
+    await loadMemories();
+  }
+});
+
+// Thêm kỷ niệm mới (Admin)
+document.getElementById('m-is-locked').addEventListener('change', (e) => {
+  document.getElementById('unlock-date-wrap').classList.toggle('hidden', !e.target.checked);
+});
+
+document.getElementById('create-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const isLocked = document.getElementById('m-is-locked').checked;
+  const payload = {
+    author_id: currentUser.id,
+    title: document.getElementById('m-title').value.trim(),
+    category: document.getElementById('m-category').value,
+    event_date: document.getElementById('m-date').value,
+    location: document.getElementById('m-location').value.trim() || null,
+    content: document.getElementById('m-content').value.trim(),
+    is_locked: isLocked,
+    unlock_date: isLocked ? (document.getElementById('m-unlock-date').value || null) : null
+  };
+
+  const { data: inserted, error } = await supabaseClient
+    .from('fam_memories')
+    .insert([payload])
+    .select()
+    .single();
+
+  if (error) {
+    alert('Không thể lưu bài viết: ' + error.message);
+    return;
+  }
+
+  const mediaUrl = document.getElementById('m-media-url').value.trim();
+  if (mediaUrl && inserted) {
+    await supabaseClient.from('fam_media').insert([{
+      memory_id: inserted.id,
+      file_url: mediaUrl,
+      media_type: document.getElementById('m-media-type').value
+    }]);
+  }
+
+  e.target.reset();
+  document.getElementById('unlock-date-wrap').classList.add('hidden');
+  createModal.classList.add('hidden');
+  await loadMemories();
+});
+
+// Sự kiện lọc & đóng/mở Modal
+document.querySelectorAll('.nav-item').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.nav-item').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    activeCategory = btn.dataset.category;
+    renderMemories();
+  });
+});
+
+yearFilter.addEventListener('change', (e) => {
+  activeYear = e.target.value;
+  renderMemories();
+});
+
+[btnOpenCreate, btnOpenCreateMobile].forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.getElementById('m-date').value = new Date().toISOString().slice(0, 10);
+    createModal.classList.remove('hidden');
+  });
+});
+
+document.querySelectorAll('[data-close]').forEach(el => {
+  el.addEventListener('click', () => {
+    document.getElementById(el.dataset.close).classList.add('hidden');
+  });
+});
+
+// Tiện ích
+function getCategoryIcon(cat) {
+  return { trip: '✈️', dining: '🍜', kids_milestone: '🌱', letter: '💌' }[cat] || '🏡';
+}
+function formatDate(dateStr) {
+  if (!dateStr) return '';
+  const [y, m, d] = dateStr.split('-');
+  return `${d}/${m}/${y}`;
+}
+function escapeHtml(str) {
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+init();
