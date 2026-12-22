@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Ký Ức Gia Đình</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css" />
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+</head>
+<body>
+
+  <!-- Màn hình đăng nhập -->
+  <div id="auth-screen" class="auth-wrapper">
+    <div class="auth-card">
+      <div class="brand-icon">🏡</div>
+      <h1>Ký Ức Gia Đình</h1>
+      <p class="auth-subtitle">Góc lưu giữ riêng tư những chuyến đi, bữa ăn và thư gửi tương lai.</p>
+      <form id="login-form">
+        <div class="form-group">
+          <label for="login-email">Email</label>
+          <input type="email" id="login-email" required placeholder="ten@gmail.com" />
+        </div>
+        <div class="form-group">
+          <label for="login-password">Mật khẩu</label>
+          <input type="password" id="login-password" required placeholder="••••••••" />
+        </div>
+        <p id="auth-error" class="error-text hidden"></p>
+        <button type="submit" class="btn btn-primary btn-full">Đăng nhập</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Giao diện chính 2 cột -->
+  <div id="app-screen" class="app-layout hidden">
+    <!-- Cột trái: Sidebar -->
+    <aside class="sidebar">
+      <div class="sidebar-header">
+        <div class="brand">
+          <span class="brand-badge">🏡</span>
+          <div>
+            <h2>Nhà Mình</h2>
+            <span id="user-greeting" class="user-role">Đang tải...</span>
+          </div>
+        </div>
+      </div>
+
+      <nav class="nav-menu">
+        <button class="nav-item active" data-category="all">✨ Tất cả kỷ niệm</button>
+        <button class="nav-item" data-category="trip">✈️ Hành trình đi chơi</button>
+        <button class="nav-item" data-category="dining">🍜 Ăn uống & Cuối tuần</button>
+        <button class="nav-item" data-category="kids_milestone">🌱 Lớn lên cùng con</button>
+        <button class="nav-item" data-category="letter">💌 Hộp thư thời gian</button>
+      </nav>
+
+      <div class="sidebar-filter">
+        <label for="year-filter">Lọc theo năm</label>
+        <select id="year-filter">
+          <option value="all">Tất cả các năm</option>
+        </select>
+      </div>
+
+      <div class="sidebar-footer">
+        <button id="btn-open-create" class="btn btn-primary btn-full hidden">+ Lưu kỷ niệm mới</button>
+        <button id="btn-logout" class="btn btn-ghost btn-full">Đăng xuất</button>
+      </div>
+    </aside>
+
+    <!-- Cột phải: Nội dung chính -->
+    <main class="main-content">
+      <header class="content-header">
+        <div>
+          <h1 id="page-title">Tất cả kỷ niệm</h1>
+          <p id="memory-count" class="muted">0 kỷ niệm</p>
+        </div>
+        <button id="btn-open-create-mobile" class="btn btn-primary hidden">+ Thêm mới</button>
+      </header>
+
+      <!-- Thẻ Ngày này năm xưa -->
+      <section id="on-this-day" class="otd-banner hidden"></section>
+
+      <!-- Danh sách thẻ kỷ niệm -->
+      <section id="memories-container" class="memories-grid"></section>
+      <p id="empty-state" class="empty-state hidden">Chưa có kỷ niệm nào trong mục này.</p>
+    </main>
+  </div>
+
+  <!-- Modal xem chi tiết & bình luận -->
+  <div id="detail-modal" class="modal hidden">
+    <div class="modal-backdrop" data-close="detail-modal"></div>
+    <div class="modal-panel modal-large">
+      <button class="modal-close" data-close="detail-modal">&times;</button>
+      <div id="detail-body"></div>
+      <div class="comments-section">
+        <h3>Bình luận (<span id="detail-comment-count">0</span>)</h3>
+        <div id="comments-list" class="comments-list"></div>
+        <form id="comment-form" class="comment-form">
+          <input type="text" id="comment-input" placeholder="Viết vài dòng kỷ niệm..." required />
+          <button type="submit" class="btn btn-primary">Gửi</button>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal thêm kỷ niệm mới (chỉ Admin) -->
+  <div id="create-modal" class="modal hidden">
+    <div class="modal-backdrop" data-close="create-modal"></div>
+    <div class="modal-panel">
+      <button class="modal-close" data-close="create-modal">&times;</button>
+      <h2>Lưu kỷ niệm mới</h2>
+      <form id="create-form">
+        <div class="form-group">
+          <label for="m-title">Tiêu đề *</label>
+          <input type="text" id="m-title" required placeholder="VD: Sinh nhật Hân 2026..." />
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label for="m-category">Danh mục *</label>
+            <select id="m-category" required>
+              <option value="trip">✈️ Hành trình đi chơi</option>
+              <option value="dining">🍜 Ăn uống & Cuối tuần</option>
+              <option value="kids_milestone">🌱 Lớn lên cùng con</option>
+              <option value="letter">💌 Hộp thư thời gian</option>
+              <option value="other">📌 Khác</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="m-date">Ngày diễn ra *</label>
+            <input type="date" id="m-date" required />
+          </div>
+        </div>
+        <div class="form-group">
+          <label for="m-location">Địa điểm (không bắt buộc)</label>
+          <input type="text" id="m-location" placeholder="VD: Đà Lạt, Quận 1..." />
+        </div>
+        <div class="form-group">
+          <label for="m-content">Nội dung / Lời nhắn *</label>
+          <textarea id="m-content" rows="5" required placeholder="Ghi lại câu chuyện hoặc lời muốn nhắn gửi..."></textarea>
+        </div>
+        <div class="form-group">
+          <label for="m-media-url">Link ảnh bìa hoặc YouTube embed (tùy chọn)</label>
+          <input type="url" id="m-media-url" placeholder="https://..." />
+        </div>
+        <div class="form-group">
+          <label for="m-media-type">Loại đính kèm</label>
+          <select id="m-media-type">
+            <option value="image">Hình ảnh</option>
+            <option value="youtube_embed">Video YouTube (link embed)</option>
+          </select>
+        </div>
+        <div class="lock-box">
+          <label class="checkbox-label">
+            <input type="checkbox" id="m-is-locked" />
+            <span>🔒 Khóa thư thời gian (chỉ mở khi đến ngày hẹn)</span>
+          </label>
+          <div id="unlock-date-wrap" class="form-group hidden" style="margin-top: 10px;">
+            <label for="m-unlock-date">Ngày mở khóa</label>
+            <input type="date" id="m-unlock-date" />
+          </div>
+        </div>
+        <button type="submit" class="btn btn-primary btn-full" style="margin-top: 16px;">Lưu lại</button>
+      </form>
+    </div>
+  </div>
+
+  <script src="supabase-config.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
