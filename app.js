@@ -171,7 +171,8 @@ function renderMemories() {
 
   emptyState.classList.add('hidden');
   memoriesContainer.innerHTML = filtered.map(m => {
-    const coverMedia = (m.fam_media || []).find(med => med.media_type === 'image');
+    const mediaList = (m.fam_media || []).sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0));
+    const coverMedia = mediaList.find(med => med.media_type === 'image');
     const commentTotal = m.fam_comments?.[0]?.count || 0;
     const isFutureLocked = m.is_locked && m.unlock_date && m.unlock_date > new Date().toISOString().slice(0, 10);
 
@@ -205,7 +206,8 @@ async function openMemoryDetail(memoryId) {
   if (!m) return;
   activeMemoryId = memoryId;
 
-  const mediaHtml = (m.fam_media || []).map(med => {
+  const mediaList = (m.fam_media || []).sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0));
+  const mediaHtml = mediaList.map(med => {
     if (med.media_type === 'youtube_embed') {
       return `<div class="detail-media"><iframe height="320" src="${escapeHtml(med.file_url)}" frameborder="0" allowfullscreen></iframe></div>`;
     }
@@ -263,7 +265,7 @@ document.getElementById('comment-form').addEventListener('submit', async (e) => 
   }
 });
 
-// Thêm kỷ niệm mới (Admin) + Upload ảnh lên Supabase Storage
+// Thêm kỷ niệm mới (Admin) + Upload nhiều ảnh lên Supabase Storage
 document.getElementById('m-is-locked').addEventListener('change', (e) => {
   document.getElementById('unlock-date-wrap').classList.toggle('hidden', !e.target.checked);
 });
@@ -294,36 +296,51 @@ document.getElementById('create-form').addEventListener('submit', async (e) => {
   }
 
   const fileInput = document.getElementById('m-image-file');
-  const imageFile = fileInput ? fileInput.files[0] : null;
-  let finalMediaUrl = document.getElementById('m-media-url').value.trim();
-  let finalMediaType = document.getElementById('m-media-type').value;
+  const imageFiles = fileInput ? Array.from(fileInput.files) : [];
+  const mediaRows = [];
 
-  // Nếu có chọn file ảnh từ máy / iPhone -> upload lên Supabase Storage (bucket: fam-media)
-  if (imageFile && inserted) {
-    const ext = imageFile.name.split('.').pop();
-    const filePath = `${inserted.id}/${Date.now()}.${ext}`;
+  // Upload tất cả ảnh được chọn lên Supabase Storage (bucket: fam-media)
+  if (imageFiles.length > 0 && inserted) {
+    for (let i = 0; i < imageFiles.length; i++) {
+      const file = imageFiles[i];
+      const ext = file.name.split('.').pop();
+      const filePath = `${inserted.id}/${Date.now()}_${i}.${ext}`;
 
-    const { error: uploadError } = await supabaseClient.storage
-      .from('fam-media')
-      .upload(filePath, imageFile);
+      const { error: uploadError } = await supabaseClient.storage
+        .from('fam-media')
+        .upload(filePath, file);
 
-    if (uploadError) {
-      alert('Lưu bài thành công nhưng lỗi tải ảnh: ' + uploadError.message);
-    } else {
+      if (uploadError) {
+        console.error('Lỗi tải ảnh:', file.name, uploadError.message);
+        continue;
+      }
+
       const { data: pubData } = supabaseClient.storage
         .from('fam-media')
         .getPublicUrl(filePath);
-      finalMediaUrl = pubData.publicUrl;
-      finalMediaType = 'image';
+
+      mediaRows.push({
+        memory_id: inserted.id,
+        file_url: pubData.publicUrl,
+        media_type: 'image',
+        sort_order: i
+      });
     }
   }
 
-  if (finalMediaUrl && inserted) {
-    await supabaseClient.from('fam_media').insert([{
+  // Nếu có dán thêm link ảnh hoặc YouTube embed thì lưu kèm luôn
+  const extraUrl = document.getElementById('m-media-url').value.trim();
+  if (extraUrl && inserted) {
+    mediaRows.push({
       memory_id: inserted.id,
-      file_url: finalMediaUrl,
-      media_type: finalMediaType
-    }]);
+      file_url: extraUrl,
+      media_type: document.getElementById('m-media-type').value,
+      sort_order: mediaRows.length
+    });
+  }
+
+  if (mediaRows.length > 0) {
+    await supabaseClient.from('fam_media').insert(mediaRows);
   }
 
   e.target.reset();
