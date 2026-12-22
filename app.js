@@ -265,13 +265,18 @@ document.getElementById('comment-form').addEventListener('submit', async (e) => 
   }
 });
 
-// Thêm kỷ niệm mới (Admin) + Upload nhiều ảnh lên Supabase Storage
+// Thêm kỷ niệm mới (Admin) + Nén ảnh & Upload song song cụm 4 tấm
 document.getElementById('m-is-locked').addEventListener('change', (e) => {
   document.getElementById('unlock-date-wrap').classList.toggle('hidden', !e.target.checked);
 });
 
 document.getElementById('create-form').addEventListener('submit', async (e) => {
   e.preventDefault();
+  const submitBtn = e.target.querySelector('button[type="submit"]');
+  const originalBtnText = submitBtn.textContent;
+  submitBtn.disabled = true;
+  submitBtn.textContent = 'Đang lưu bài...';
+
   const isLocked = document.getElementById('m-is-locked').checked;
   const payload = {
     author_id: currentUser.id,
@@ -292,43 +297,58 @@ document.getElementById('create-form').addEventListener('submit', async (e) => {
 
   if (error) {
     alert('Không thể lưu bài viết: ' + error.message);
+    submitBtn.disabled = false;
+    submitBtn.textContent = originalBtnText;
     return;
   }
 
   const fileInput = document.getElementById('m-image-file');
   const imageFiles = fileInput ? Array.from(fileInput.files) : [];
   const mediaRows = [];
+  let doneCount = 0;
 
-  // Upload tất cả ảnh được chọn lên Supabase Storage (bucket: fam-media)
   if (imageFiles.length > 0 && inserted) {
-    for (let i = 0; i < imageFiles.length; i++) {
-      const file = imageFiles[i];
-      const ext = file.name.split('.').pop();
-      const filePath = `${inserted.id}/${Date.now()}_${i}.${ext}`;
+    const batchSize = 4;
+    for (let i = 0; i < imageFiles.length; i += batchSize) {
+      const batch = imageFiles.slice(i, i + batchSize);
+      const results = await Promise.all(batch.map(async (rawFile, idx) => {
+        const fileIndex = i + idx;
+        try {
+          const compressed = await compressImage(rawFile, 1600, 0.78);
+          const filePath = `${inserted.id}/${Date.now()}_${fileIndex}.jpg`;
 
-      const { error: uploadError } = await supabaseClient.storage
-        .from('fam-media')
-        .upload(filePath, file);
+          const { error: uploadError } = await supabaseClient.storage
+            .from('fam-media')
+            .upload(filePath, compressed, { contentType: 'image/jpeg' });
 
-      if (uploadError) {
-        console.error('Lỗi tải ảnh:', file.name, uploadError.message);
-        continue;
-      }
+          doneCount++;
+          submitBtn.textContent = `Đang tải ảnh ${doneCount}/${imageFiles.length}...`;
 
-      const { data: pubData } = supabaseClient.storage
-        .from('fam-media')
-        .getPublicUrl(filePath);
+          if (uploadError) {
+            console.error('Lỗi tải ảnh:', rawFile.name, uploadError.message);
+            return null;
+          }
 
-      mediaRows.push({
-        memory_id: inserted.id,
-        file_url: pubData.publicUrl,
-        media_type: 'image',
-        sort_order: i
-      });
+          const { data: pubData } = supabaseClient.storage
+            .from('fam-media')
+            .getPublicUrl(filePath);
+
+          return {
+            memory_id: inserted.id,
+            file_url: pubData.publicUrl,
+            media_type: 'image',
+            sort_order: fileIndex
+          };
+        } catch (err) {
+          console.error('Lỗi nén/tải:', rawFile.name, err);
+          return null;
+        }
+      }));
+
+      mediaRows.push(...results.filter(Boolean));
     }
   }
 
-  // Nếu có dán thêm link ảnh hoặc YouTube embed thì lưu kèm luôn
   const extraUrl = document.getElementById('m-media-url').value.trim();
   if (extraUrl && inserted) {
     mediaRows.push({
@@ -346,6 +366,8 @@ document.getElementById('create-form').addEventListener('submit', async (e) => {
   e.target.reset();
   document.getElementById('unlock-date-wrap').classList.add('hidden');
   createModal.classList.add('hidden');
+  submitBtn.disabled = false;
+  submitBtn.textContent = originalBtnText;
   await loadMemories();
 });
 
@@ -376,6 +398,30 @@ document.querySelectorAll('[data-close]').forEach(el => {
     document.getElementById(el.dataset.close).classList.add('hidden');
   });
 });
+
+// Hàm nén ảnh tự động trước khi upload (giảm từ 4-5MB xuống ~200-400KB)
+function compressImage(file, maxWidth = 1600, quality = 0.78) {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      let { width, height } = img;
+      if (width > maxWidth) {
+        height = Math.round((height * maxWidth) / width);
+        width = maxWidth;
+      }
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(img, 0, 0, width, height);
+      canvas.toBlob((blob) => {
+        resolve(blob || file);
+      }, 'image/jpeg', quality);
+    };
+    img.onerror = () => resolve(file);
+    img.src = URL.createObjectURL(file);
+  });
+}
 
 // Tiện ích
 function getCategoryIcon(cat) {
