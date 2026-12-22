@@ -60,15 +60,21 @@ function showAuth() {
 
 async function enterApp(user) {
   currentUser = user;
-  const { data: profile } = await supabaseClient
+  const { data: profile, error } = await supabaseClient
     .from('fam_members')
     .select('*')
     .eq('id', user.id)
-    .single();
+    .maybeSingle();
 
-  currentProfile = profile || { display_name: user.email, role: 'member' };
-  userGreeting.textContent = `${currentProfile.display_name} (${currentProfile.role === 'admin' ? 'Admin' : 'Thành viên'})`;
-
+  // Nếu không có tên trong fam_members (ví dụ tài khoản Góc Nhỏ) thì tự đăng xuất
+  if (error || !profile) {
+    await supabaseClient.auth.signOut();
+    authError.textContent = 'Tài khoản này không có quyền truy cập trang gia đình.';
+    authError.classList.remove('hidden');
+    showAuth();
+    return;
+  }
+  
   if (currentProfile.role === 'admin') {
     btnOpenCreate.classList.remove('hidden');
     btnOpenCreateMobile.classList.remove('hidden');
