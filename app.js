@@ -74,7 +74,10 @@ async function enterApp(user) {
     showAuth();
     return;
   }
-  
+
+  currentProfile = profile;
+  userGreeting.textContent = `${currentProfile.display_name} (${currentProfile.role === 'admin' ? 'Admin' : 'Thành viên'})`;
+
   if (currentProfile.role === 'admin') {
     btnOpenCreate.classList.remove('hidden');
     btnOpenCreateMobile.classList.remove('hidden');
@@ -260,7 +263,7 @@ document.getElementById('comment-form').addEventListener('submit', async (e) => 
   }
 });
 
-// Thêm kỷ niệm mới (Admin)
+// Thêm kỷ niệm mới (Admin) + Upload ảnh lên Supabase Storage
 document.getElementById('m-is-locked').addEventListener('change', (e) => {
   document.getElementById('unlock-date-wrap').classList.toggle('hidden', !e.target.checked);
 });
@@ -290,11 +293,12 @@ document.getElementById('create-form').addEventListener('submit', async (e) => {
     return;
   }
 
-    const imageFile = document.getElementById('m-image-file').files[0];
+  const fileInput = document.getElementById('m-image-file');
+  const imageFile = fileInput ? fileInput.files[0] : null;
   let finalMediaUrl = document.getElementById('m-media-url').value.trim();
   let finalMediaType = document.getElementById('m-media-type').value;
 
-  // Nếu có chọn file ảnh từ máy / iPhone -> upload lên Supabase Storage
+  // Nếu có chọn file ảnh từ máy / iPhone -> upload lên Supabase Storage (bucket: fam-media)
   if (imageFile && inserted) {
     const ext = imageFile.name.split('.').pop();
     const filePath = `${inserted.id}/${Date.now()}.${ext}`;
@@ -321,7 +325,6 @@ document.getElementById('create-form').addEventListener('submit', async (e) => {
       media_type: finalMediaType
     }]);
   }
-
 
   e.target.reset();
   document.getElementById('unlock-date-wrap').classList.add('hidden');
