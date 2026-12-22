@@ -290,14 +290,38 @@ document.getElementById('create-form').addEventListener('submit', async (e) => {
     return;
   }
 
-  const mediaUrl = document.getElementById('m-media-url').value.trim();
-  if (mediaUrl && inserted) {
+    const imageFile = document.getElementById('m-image-file').files[0];
+  let finalMediaUrl = document.getElementById('m-media-url').value.trim();
+  let finalMediaType = document.getElementById('m-media-type').value;
+
+  // Nếu có chọn file ảnh từ máy / iPhone -> upload lên Supabase Storage
+  if (imageFile && inserted) {
+    const ext = imageFile.name.split('.').pop();
+    const filePath = `${inserted.id}/${Date.now()}.${ext}`;
+
+    const { error: uploadError } = await supabaseClient.storage
+      .from('fam-media')
+      .upload(filePath, imageFile);
+
+    if (uploadError) {
+      alert('Lưu bài thành công nhưng lỗi tải ảnh: ' + uploadError.message);
+    } else {
+      const { data: pubData } = supabaseClient.storage
+        .from('fam-media')
+        .getPublicUrl(filePath);
+      finalMediaUrl = pubData.publicUrl;
+      finalMediaType = 'image';
+    }
+  }
+
+  if (finalMediaUrl && inserted) {
     await supabaseClient.from('fam_media').insert([{
       memory_id: inserted.id,
-      file_url: mediaUrl,
-      media_type: document.getElementById('m-media-type').value
+      file_url: finalMediaUrl,
+      media_type: finalMediaType
     }]);
   }
+
 
   e.target.reset();
   document.getElementById('unlock-date-wrap').classList.add('hidden');
