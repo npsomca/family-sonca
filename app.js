@@ -66,7 +66,6 @@ async function enterApp(user) {
     .eq('id', user.id)
     .maybeSingle();
 
-  // Nếu không có tên trong fam_members (ví dụ tài khoản Góc Nhỏ) thì tự đăng xuất
   if (error || !profile) {
     await supabaseClient.auth.signOut();
     authError.textContent = 'Tài khoản này không có quyền truy cập trang gia đình.';
@@ -200,18 +199,22 @@ function renderMemories() {
   }).join('');
 }
 
-// Xem chi tiết & bình luận
+// Xem chi tiết & nút Xóa từng ảnh (Admin)
 async function openMemoryDetail(memoryId) {
   const m = allMemories.find(item => item.id === memoryId);
   if (!m) return;
   activeMemoryId = memoryId;
 
+  const isAdmin = currentProfile?.role === 'admin';
   const mediaList = (m.fam_media || []).sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0));
   const mediaHtml = mediaList.map(med => {
+    const deleteBtn = isAdmin
+      ? `<button class="btn-del-media" onclick="deleteMedia('${med.id}', '${encodeURIComponent(med.file_url)}')">🗑️ Xóa ảnh</button>`
+      : '';
     if (med.media_type === 'youtube_embed') {
-      return `<div class="detail-media"><iframe height="320" src="${escapeHtml(med.file_url)}" frameborder="0" allowfullscreen></iframe></div>`;
+      return `<div class="detail-media">${deleteBtn}<iframe height="320" src="${escapeHtml(med.file_url)}" frameborder="0" allowfullscreen></iframe></div>`;
     }
-    return `<div class="detail-media"><img src="${escapeHtml(med.file_url)}" alt="" /></div>`;
+    return `<div class="detail-media">${deleteBtn}<img src="${escapeHtml(med.file_url)}" alt="" /></div>`;
   }).join('');
 
   document.getElementById('detail-body').innerHTML = `
@@ -226,6 +229,35 @@ async function openMemoryDetail(memoryId) {
   await loadComments(memoryId);
 }
 
+// Xóa 1 tấm ảnh/video khỏi fam_media và Supabase Storage
+async function deleteMedia(mediaId, encodedUrl) {
+  if (!confirm('Bạn chắc chắn muốn xóa tấm ảnh này?')) return;
+
+  const fileUrl = decodeURIComponent(encodedUrl);
+  const { error } = await supabaseClient
+    .from('fam_media')
+    .delete()
+    .eq('id', mediaId);
+
+  if (error) {
+    alert('Không thể xóa ảnh: ' + error.message);
+    return;
+  }
+
+  // Nếu là ảnh lưu trong bucket fam-media thì xóa luôn file gốc cho nhẹ dung lượng
+  const marker = '/object/public/fam-media/';
+  if (fileUrl.includes(marker)) {
+    const storagePath = fileUrl.split(marker)[1];
+    if (storagePath) {
+      await supabaseClient.storage.from('fam-media').remove([storagePath]);
+    }
+  }
+
+  await loadMemories();
+  openMemoryDetail(activeMemoryId);
+}
+
+// Bình luận (kèm Sửa / Xóa)
 async function loadComments(memoryId) {
   const { data } = await supabaseClient
     .from('fam_comments')
@@ -234,16 +266,62 @@ async function loadComments(memoryId) {
     .order('created_at', { ascending: true });
 
   const comments = data || [];
+  const isAdmin = currentProfile?.role === 'admin';
   document.getElementById('detail-comment-count').textContent = comments.length;
   document.getElementById('comments-list').innerHTML = comments.length === 0
     ? '<p class="muted">Chưa có bình luận nào. Hãy mở lời nhé!</p>'
-    : comments.map(c => `
-        <div class="comment-item">
-          <span class="comment-author">${escapeHtml(c.fam_members?.display_name || 'Thành viên')}</span>
-          <span class="comment-time">${new Date(c.created_at).toLocaleDateString('vi-VN')}</span>
-          <p style="margin-top: 4px;">${escapeHtml(c.content)}</p>
-        </div>
-      `).join('');
+    : comments.map(c => {
+        const canManage = isAdmin || c.member_id === currentUser.id;
+        const actions = canManage
+          ? `<span class="comment-actions">
+               <button class="btn-link-action" onclick="editComment('${c.id}', '${encodeURIComponent(c.content)}')">Sửa</button>
+               <button class="btn-link-action btn-link-danger" onclick="deleteComment('${c.id}')">Xóa</button>
+             </span>`
+          : '';
+        return `
+          <div class="comment-item">
+            ${actions}
+            <span class="comment-author">${escapeHtml(c.fam_members?.display_name || 'Thành viên')}</span>
+            <span class="comment-time">${new Date(c.created_at).toLocaleDateString('vi-VN')}</span>
+            <p style="margin-top: 4px;">${escapeHtml(c.content)}</p>
+          </div>
+        `;
+      }).join('');
+}
+
+async function editComment(commentId, encodedOldContent) {
+  const oldContent = decodeURIComponent(encodedOldContent);
+  const newContent = prompt('Sửa nội dung bình luận:', oldContent);
+  if (newContent === null) return;
+  const trimmed = newContent.trim();
+  if (!trimmed) return;
+
+  const { error } = await supabaseClient
+    .from('fam_comments')
+    .update({ content: trimmed })
+    .eq('id', commentId);
+
+  if (error) {
+    alert('Không thể sửa bình luận: ' + error.message);
+    return;
+  }
+  await loadComments(activeMemoryId);
+}
+
+async function deleteComment(commentId) {
+  if (!confirm('Bạn chắc chắn muốn xóa bình luận này?')) return;
+
+  const { error } = await supabaseClient
+    .from('fam_comments')
+    .delete()
+    .eq('id', commentId);
+
+  if (error) {
+    alert('Không thể xóa bình luận: ' + error.message);
+    return;
+  }
+  await loadComments(activeMemoryId);
+  await loadMemories();
 }
 
 document.getElementById('comment-form').addEventListener('submit', async (e) => {
@@ -399,7 +477,7 @@ document.querySelectorAll('[data-close]').forEach(el => {
   });
 });
 
-// Hàm nén ảnh tự động trước khi upload (giảm từ 4-5MB xuống ~200-400KB)
+// Hàm nén ảnh tự động trước khi upload
 function compressImage(file, maxWidth = 1600, quality = 0.78) {
   return new Promise((resolve) => {
     const img = new Image();
