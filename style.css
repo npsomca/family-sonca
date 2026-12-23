@@ -375,3 +375,39 @@ input:focus, select:focus, textarea:focus {
   .main-content { padding: 20px 16px; }
   .form-row { grid-template-columns: 1fr; }
 }
+
+/* Nút xóa ảnh & sửa/xóa bình luận */
+.detail-media {
+  position: relative;
+}
+.btn-del-media {
+  position: absolute;
+  top: 22px;
+  right: 10px;
+  background: rgba(192, 57, 43, 0.9);
+  color: #fff;
+  border: none;
+  border-radius: 8px;
+  padding: 6px 10px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.btn-del-media:hover { background: #A93226; }
+
+.comment-actions {
+  float: right;
+  display: inline-flex;
+  gap: 8px;
+}
+.btn-link-action {
+  background: none;
+  border: none;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  color: var(--text-muted);
+  font-family: inherit;
+}
+.btn-link-action:hover { color: var(--accent); text-decoration: underline; }
+.btn-link-danger:hover { color: var(--danger); }
