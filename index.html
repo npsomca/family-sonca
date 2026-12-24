@@ -2,7 +2,7 @@
 <html lang="vi">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>Ký Ức Gia Đình</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -21,11 +21,11 @@
       <form id="login-form">
         <div class="form-group">
           <label for="login-email">Email</label>
-          <input type="email" id="login-email" required placeholder="ten@gmail.com" />
+          <input type="email" id="login-email" required placeholder="ten@gmail.com" autocomplete="email" />
         </div>
         <div class="form-group">
           <label for="login-password">Mật khẩu</label>
-          <input type="password" id="login-password" required placeholder="••••••••" />
+          <input type="password" id="login-password" required placeholder="••••••••" autocomplete="current-password" />
         </div>
         <p id="auth-error" class="error-text hidden"></p>
         <button type="submit" class="btn btn-primary btn-full">Đăng nhập</button>
@@ -35,7 +35,6 @@
 
   <!-- Giao diện chính 2 cột -->
   <div id="app-screen" class="app-layout hidden">
-    <!-- Cột trái: Sidebar -->
     <aside class="sidebar">
       <div class="sidebar-header">
         <div class="brand">
@@ -68,7 +67,6 @@
       </div>
     </aside>
 
-    <!-- Cột phải: Nội dung chính -->
     <main class="main-content">
       <header class="content-header">
         <div>
@@ -78,10 +76,8 @@
         <button id="btn-open-create-mobile" class="btn btn-primary hidden">+ Thêm mới</button>
       </header>
 
-      <!-- Thẻ Ngày này năm xưa -->
       <section id="on-this-day" class="otd-banner hidden"></section>
 
-      <!-- Danh sách thẻ kỷ niệm -->
       <section id="memories-container" class="memories-grid"></section>
       <p id="empty-state" class="empty-state hidden">Chưa có kỷ niệm nào trong mục này.</p>
     </main>
@@ -91,7 +87,7 @@
   <div id="detail-modal" class="modal hidden">
     <div class="modal-backdrop" data-close="detail-modal"></div>
     <div class="modal-panel modal-large">
-      <button class="modal-close" data-close="detail-modal">&times;</button>
+      <button class="modal-close" data-close="detail-modal" aria-label="Đóng">&times;</button>
       <div id="detail-body"></div>
       <div class="comments-section">
         <h3>Bình luận (<span id="detail-comment-count">0</span>)</h3>
@@ -104,12 +100,12 @@
     </div>
   </div>
 
-  <!-- Modal thêm kỷ niệm mới (chỉ Admin) -->
+  <!-- Modal thêm / sửa kỷ niệm (chỉ Admin) -->
   <div id="create-modal" class="modal hidden">
     <div class="modal-backdrop" data-close="create-modal"></div>
     <div class="modal-panel">
-      <button class="modal-close" data-close="create-modal">&times;</button>
-      <h2>Lưu kỷ niệm mới</h2>
+      <button class="modal-close" data-close="create-modal" aria-label="Đóng">&times;</button>
+      <h2 id="create-modal-title">Lưu kỷ niệm mới</h2>
       <form id="create-form">
         <div class="form-group">
           <label for="m-title">Tiêu đề *</label>
@@ -140,15 +136,15 @@
           <textarea id="m-content" rows="5" required placeholder="Ghi lại câu chuyện hoặc lời muốn nhắn gửi..."></textarea>
         </div>
         <div class="form-group">
-          <label for="m-media-url">Link ảnh bìa hoặc YouTube embed (tùy chọn)</label>
-          <div class="form-group">
-          <label for="m-image-file">Chọn ảnh từ máy / iPhone (tùy chọn)</label>
+          <label for="m-image-file">Thêm ảnh từ máy / iPhone (có thể chọn nhiều ảnh)</label>
           <input type="file" id="m-image-file" accept="image/*" multiple />
-          </div>
+        </div>
+        <div class="form-group">
+          <label for="m-media-url">Hoặc dán link ảnh / YouTube embed (tùy chọn)</label>
           <input type="url" id="m-media-url" placeholder="https://..." />
         </div>
         <div class="form-group">
-          <label for="m-media-type">Loại đính kèm</label>
+          <label for="m-media-type">Loại đính kèm cho link ở trên</label>
           <select id="m-media-type">
             <option value="image">Hình ảnh</option>
             <option value="youtube_embed">Video YouTube (link embed)</option>
@@ -164,8 +160,23 @@
             <input type="date" id="m-unlock-date" />
           </div>
         </div>
-        <button type="submit" class="btn btn-primary btn-full" style="margin-top: 16px;">Lưu lại</button>
+        <button type="submit" id="btn-submit-memory" class="btn btn-primary btn-full" style="margin-top: 16px;">Lưu lại</button>
       </form>
+    </div>
+  </div>
+
+  <!-- Lightbox xem ảnh toàn màn hình & tải về -->
+  <div id="lightbox" class="lightbox hidden">
+    <div class="lightbox-backdrop" id="lightbox-close-bg"></div>
+    <button class="lightbox-btn lightbox-close" id="lightbox-close" aria-label="Đóng">&times;</button>
+    <button class="lightbox-btn lightbox-prev" id="lightbox-prev" aria-label="Ảnh trước">&#8249;</button>
+    <button class="lightbox-btn lightbox-next" id="lightbox-next" aria-label="Ảnh sau">&#8250;</button>
+    <div class="lightbox-content">
+      <img id="lightbox-img" src="" alt="Xem ảnh phóng to" />
+      <div class="lightbox-toolbar">
+        <span id="lightbox-counter" class="lightbox-counter">1 / 1</span>
+        <button id="lightbox-download" class="btn btn-primary btn-sm">⬇️ Tải ảnh về</button>
+      </div>
     </div>
   </div>
 
