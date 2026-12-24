@@ -245,8 +245,10 @@ input:focus, select:focus, textarea:focus {
 .memory-card:hover { transform: translateY(-3px); }
 .card-cover {
   width: 100%;
-  height: 190px;
+  aspect-ratio: 4 / 3;       /* Giữ tỷ lệ ảnh đẹp thay vì khóa cứng 190px */
+  height: auto;
   object-fit: cover;
+  object-position: center 20%; /* Ưu tiên giữ phần mặt/đầu người, tránh bị cắt cụt */
   background: var(--surface-soft);
   display: flex;
   align-items: center;
@@ -509,6 +511,11 @@ input:focus, select:focus, textarea:focus {
     border-bottom: 1px solid var(--border);
     padding: 14px 16px;
     gap: 12px;
+    .card-cover {
+    aspect-ratio: 4 / 3;
+    max-height: 320px;
+  }
+}
   }
   .nav-menu {
     flex-direction: row;
