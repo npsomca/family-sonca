@@ -383,7 +383,7 @@ async function deleteMemory(memoryId) {
   await loadMemories();
 }
 
-// Xóa 1 tấm ảnh/video khỏi fam_media và Supabase Storage
+// Xóa 1 tấm ảnh/video khỏi fam_media + tự phân biệt Supabase cũ hay Cloudflare R2 mới
 async function deleteMedia(mediaId, encodedUrl) {
   if (!confirm('Bạn chắc chắn muốn xóa tấm ảnh này?')) return;
 
@@ -397,9 +397,21 @@ async function deleteMedia(mediaId, encodedUrl) {
 
   const marker = '/object/public/fam-media/';
   if (fileUrl.includes(marker)) {
+    // Ảnh cũ nằm trên Supabase Storage
     const storagePath = fileUrl.split(marker)[1];
     if (storagePath) {
       await supabaseClient.storage.from('fam-media').remove([storagePath]);
+    }
+  } else {
+    // Ảnh mới nằm trên Cloudflare R2 -> gọi API xóa
+    try {
+      await fetch('/api/delete-r2', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fileUrl })
+      });
+    } catch (err) {
+      console.error('Lỗi xóa file trên R2:', err);
     }
   }
 
@@ -484,7 +496,21 @@ document.getElementById('comment-form').addEventListener('submit', async (e) => 
   }
 });
 
-// Helper nén & upload cụm 4 ảnh
+// Helper chuyển Blob sang Base64 để gửi lên /api/upload-r2
+function blobToBase64(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      const result = String(reader.result || '');
+      const base64 = result.includes(',') ? result.split(',')[1] : result;
+      resolve(base64);
+    };
+    reader.onerror = reject;
+    reader.readAsDataURL(blob);
+  });
+}
+
+// Helper nén & upload cụm 4 ảnh lên Cloudflare R2
 async function uploadAndInsertMedia(memoryId, imageFiles, startOrder = 0, onProgress = null) {
   const mediaRows = [];
   let doneCount = 0;
@@ -496,32 +522,37 @@ async function uploadAndInsertMedia(memoryId, imageFiles, startOrder = 0, onProg
       const fileIndex = startOrder + i + idx;
       try {
         const compressed = await compressImage(rawFile, 1600, 0.78);
-        const filePath = `${memoryId}/${Date.now()}_${fileIndex}.jpg`;
+        const base64Data = await blobToBase64(compressed);
+        const fileName = `fam-media/${memoryId}/${Date.now()}_${fileIndex}.jpg`;
 
-        const { error: uploadError } = await supabaseClient.storage
-          .from('fam-media')
-          .upload(filePath, compressed, { contentType: 'image/jpeg' });
+        const res = await fetch('/api/upload-r2', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            fileName,
+            contentType: 'image/jpeg',
+            base64Data
+          })
+        });
+
+        const data = await res.json();
 
         doneCount++;
         if (onProgress) onProgress(doneCount, imageFiles.length);
 
-        if (uploadError) {
-          console.error('Lỗi tải ảnh:', rawFile.name, uploadError.message);
+        if (!res.ok || !data.url) {
+          console.error('Lỗi tải ảnh R2:', rawFile.name, data.error);
           return null;
         }
 
-        const { data: pubData } = supabaseClient.storage
-          .from('fam-media')
-          .getPublicUrl(filePath);
-
         return {
           memory_id: memoryId,
-          file_url: pubData.publicUrl,
+          file_url: data.url,
           media_type: 'image',
           sort_order: fileIndex
         };
       } catch (err) {
-        console.error('Lỗi nén/tải:', rawFile.name, err);
+        console.error('Lỗi nén/tải R2:', rawFile.name, err);
         return null;
       }
     }));
@@ -705,3 +736,4 @@ function escapeHtml(str) {
 }
 
 init();
+```[cite: 1]
