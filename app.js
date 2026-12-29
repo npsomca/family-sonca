@@ -736,4 +736,3 @@ function escapeHtml(str) {
 }
 
 init();
-
